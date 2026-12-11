@@ -86,6 +86,46 @@ describe("checkout status projection", () => {
     });
   });
 
+  test("projects worktreeRelativeCwd onto the checkout status wire payload", () => {
+    const snapshot: WorkspaceGitRuntimeSnapshot = {
+      cwd: "/symlink/repo/packages/foo",
+      git: {
+        isGit: true,
+        repoRoot: "/real/repo",
+        mainRepoRoot: null,
+        worktreeRelativeCwd: "packages/foo",
+        currentBranch: "main",
+        remoteUrl: null,
+        isPaseoOwnedWorktree: false,
+        isDirty: false,
+        baseRef: null,
+        aheadBehind: null,
+        upstreamRef: null,
+        aheadOfOrigin: null,
+        behindOfOrigin: null,
+        upstreamState: "none",
+        hasRemote: false,
+        pullRemote: null,
+        pushRemote: null,
+        firstPushRemote: null,
+        diffStat: null,
+      },
+      forge: { featuresEnabled: true, authState: "no_remote", pullRequest: null, error: null },
+    };
+
+    const payload = buildCheckoutStatusPayloadFromSnapshot({
+      cwd: snapshot.cwd,
+      requestId: "req-1",
+      snapshot,
+    });
+
+    expect(
+      CheckoutStatusResponseSchema.parse({ type: "checkout_status_response", payload }).payload,
+    ).toMatchObject({
+      worktreeRelativeCwd: "packages/foo",
+    });
+  });
+
   test("includes repository identity fields on the PR status wire payload", () => {
     const payload = normalizeCheckoutPrStatusPayload(
       {

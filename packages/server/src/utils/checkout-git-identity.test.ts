@@ -1,10 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getCheckoutIdentity, getCheckoutStatus } from "./checkout-git.js";
+import {
+  getCheckoutIdentity,
+  getCheckoutStatus,
+  resolveWorktreeRelativeCwd,
+} from "./checkout-git.js";
 import { CheckoutReadSession } from "./checkout-read-session.js";
 import { writePaseoWorktreeMetadata } from "./worktree-metadata.js";
 import { createWorktree } from "./worktree.js";
@@ -59,10 +63,12 @@ describe("getCheckoutIdentity", () => {
         isGit: true,
         repoRoot: status.repoRoot,
         mainRepoRoot: status.mainRepoRoot,
+        worktreeRelativeCwd: status.worktreeRelativeCwd,
         currentBranch: status.currentBranch,
         remoteUrl: status.remoteUrl,
         isPaseoOwnedWorktree: status.isPaseoOwnedWorktree,
       });
+      expect(status.worktreeRelativeCwd).toBe("");
     }
     const mainRepoRoot = await realpath(repoDir);
     expect(await getCheckoutIdentity(linkedDir, { paseoHome })).toMatchObject({
@@ -151,5 +157,43 @@ describe("getCheckoutIdentity", () => {
     expect(
       verbs.filter((verb) => ["status", "ls-files", "rev-list", "diff"].includes(verb)),
     ).toEqual([]);
+  });
+
+  it("reports worktreeRelativeCwd for root, subdirectory, symlinked root, and symlinked subdirectory", async () => {
+    const subDir = join(repoDir, "packages", "foo");
+    mkdirSync(subDir, { recursive: true });
+    const symlinkRepo = join(tempDir, "symlink-repo");
+    const symlinkSubDir = join(tempDir, "symlink-sub");
+    const inRepoSymlinkSubDir = join(repoDir, "alias-sub");
+    symlinkSync(repoDir, symlinkRepo);
+    symlinkSync(subDir, symlinkSubDir);
+    symlinkSync(subDir, inRepoSymlinkSubDir);
+
+    for (const [cwd, expected] of [
+      [repoDir, ""],
+      [symlinkRepo, ""],
+      [subDir, "packages/foo"],
+      [join(symlinkRepo, "packages", "foo"), "packages/foo"],
+      [symlinkSubDir, "packages/foo"],
+      [inRepoSymlinkSubDir, "packages/foo"],
+    ] as const) {
+      const identity = await getCheckoutIdentity(cwd, { paseoHome });
+      const status = await getCheckoutStatus(cwd, { paseoHome });
+      expect(identity).toMatchObject({ isGit: true, worktreeRelativeCwd: expected });
+      expect(status).toMatchObject({ isGit: true, worktreeRelativeCwd: expected });
+    }
+  });
+
+  it("normalizes Windows case variations to POSIX paths and returns null outside the worktree", async () => {
+    expect(await resolveWorktreeRelativeCwd({ worktreeRoot: "C:\\Repo", cwd: "c:\\repo" })).toBe(
+      "",
+    );
+    expect(
+      await resolveWorktreeRelativeCwd({
+        worktreeRoot: "C:\\Repo",
+        cwd: "c:\\repo\\packages\\foo",
+      }),
+    ).toBe("packages/foo");
+    expect(await resolveWorktreeRelativeCwd({ worktreeRoot: "/repo", cwd: "/outside" })).toBeNull();
   });
 });
